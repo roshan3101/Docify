@@ -3,6 +3,7 @@ from fastapi import FastAPI
 from app.infrastructure.database import create_pool, run_migrations
 from app.infrastructure.redis import create_redis
 
+from app.api.auth import router as auth_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -19,6 +20,8 @@ app = FastAPI(
     title = "Docify",
     lifespan = lifespan
 )
+
+app.include_router(auth_router)
 
 @app.get("/")
 async def health():
