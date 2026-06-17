@@ -105,20 +105,21 @@ class RichTextOTStrategy(TransformStrategy):
                 idempotency_key=op_a.idempotency_key,
             )
             
-        new_start = min(a_start, b_start)
-        new_end = max(a_end, b_end) - op_b.length
-        new_length = new_end - new_start
-        
+        overlap_start = max(a_start, b_start)
+        overlap_end = min(a_end, b_end)
+        new_length = op_a.length - (overlap_end - overlap_start)
+
         if new_length <= 0:
             return None
-        
+
+        shift = max(0, min(b_end, a_start) - b_start)
         return DeleteCommand(
-            position=new_start,
+            position=a_start - shift,
             length=new_length,
             idempotency_key=op_a.idempotency_key,
         )
-        
-        
+
+
     def _transform_format(
         self, op_a: FormatCommand, op_b: Command
     ) -> FormatCommand:
