@@ -1,8 +1,10 @@
+import asyncio
 from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 
 from app.websocket.connection_manager import ConnectionManager
 from app.websocket.redis_subscriber import RedisSubscriber
+from app.websocket.presence import PresenceService
 from app.services.auth_service import AuthService
 from app.services.snapshot_service import SnapshotService
 from app.repositories.user_repo import PostgresUserRepository
@@ -11,16 +13,29 @@ from app.repositories.event_repo import EventRepository
 from app.factories.operation_factory import OperationFactory, UnknownOperationError
 from app.ot.rich_text_ot import RichTextOTStrategy
 from app.domain.errors import AuthError, UserNotFound
-from app.domain.models import Role
+from app.domain.models import Role, User
 
 
 router = APIRouter()
 manager = ConnectionManager()
 ot_strategy = RichTextOTStrategy()
 
+HEARTBEAT_INTERVAL = 30
+PONG_TIMEOUT = 10
+
 
 async def _get_next_sequence(redis, document_id: UUID) -> int:
     return await redis.incr(f"doc:seq:{document_id}")
+
+
+async def _heartbeat_loop(websocket: WebSocket, presence: PresenceService, document_id: UUID, user_id: UUID):
+    try:
+        while True:
+            await asyncio.sleep(HEARTBEAT_INTERVAL)
+            await websocket.send_json({"type": "PING"})
+            await presence.refresh(document_id, user_id)
+    except Exception:
+        pass
 
 
 @router.websocket("/ws/{document_id}")
@@ -40,17 +55,21 @@ async def websocket_endpoint(
     except (AuthError, UserNotFound):
         await websocket.close(code=4001, reason="Unauthorized")
         return
+    
     permission_repo = PostgresPermissionRepository(db, redis)
     role = await permission_repo.get_role(document_id, user.id)
     if not role:
         await websocket.close(code=4003, reason="Forbidden")
         return
+    
     await manager.connect(document_id, websocket)
     if manager.is_first_connection(document_id):
         await subscriber.subscribe(document_id)
-
+        
+    presence = PresenceService(redis)
     event_repo = EventRepository(db)
     snapshot_service = SnapshotService(db, event_repo)
+    
     try:
         content, latest_seq = await snapshot_service.rebuild_content(document_id)
         await websocket.send_json({
@@ -64,9 +83,54 @@ async def websocket_endpoint(
         await websocket.close(code=4500, reason="Failed to load document")
         manager.disconnect(document_id, websocket)
         return
+    
+    
+    await presence.join(document_id, user)
+    all_presence = await presence.get_all(document_id)
+    await websocket.send_json({
+        "type": "PRESENCE_STATE",
+        "payload": all_presence
+    })
+    await subscriber.publish(document_id, {
+        "type": "PRESENCE_JOINED",
+        "payload": {
+            "user_id": str(user.id),
+            "name": user.name
+        }
+    })
+    
+    heartbeat_task = asyncio.create_task(
+        _heartbeat_loop(websocket, presence, document_id, user.id)
+    )
+    
     try:
         while True:
             raw = await websocket.receive_json()
+            
+            msg_type = raw.get("type", "").upper()
+            if msg_type == "PONG":
+                await presence.refresh(document_id, user.id)
+                continue
+            
+            if msg_type == "HEARTBEAT":
+                await presence.refresh(document_id, user.id)
+                continue
+            
+            if msg_type == "CURSOR_UPDATE":
+                position = raw.get("payload", {}).get("position")
+                if position is not None:
+                    await presence.update_cursor(document_id, user.id, position)
+                    await subscriber.publish(document_id, {
+                        "type": "CURSOR_UPDATE",
+                        "payload": {
+                            "user_id": str(user.id),
+                            "position": position
+                        }
+                    })
+                    continue
+                
+            if msg_type == "LEAVE":
+                break
 
             if role == Role.VIEWER:
                 await websocket.send_json({
@@ -142,6 +206,16 @@ async def websocket_endpoint(
             )
 
     except WebSocketDisconnect:
+        pass
+    finally:
+        heartbeat_task.cancel()
+        await presence.leave(document_id, user.id)
         manager.disconnect(document_id, websocket)
         if manager.is_last_connection(document_id):
             await subscriber.unsubscribe(document_id)
+        await subscriber.publish(document_id, {
+            "type": "PRESENCE_LEFT",
+            "payload": {
+                "user_id": str(user.id)
+            }
+        })
