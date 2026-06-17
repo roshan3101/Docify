@@ -4,6 +4,7 @@ from app.infrastructure.database import create_pool, run_migrations
 from app.infrastructure.redis import create_redis
 
 from app.api.auth import router as auth_router
+from app.api.documents import router as document_router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -22,6 +23,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router)
+app.include_router(document_router)
 
 @app.get("/")
 async def health():

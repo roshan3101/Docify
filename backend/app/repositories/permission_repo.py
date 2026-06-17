@@ -1,4 +1,5 @@
 from uuid import UUID, uuid4
+from uuid import UUID as PyUUID
 from datetime import datetime
 import asyncpg
 import redis.asyncio as aioredis
@@ -25,9 +26,9 @@ class PostgresPermissionRepository:
                 SELECT role FROM document_permissions
                 WHERE document_id = $1 AND user_id = $2
                 """,
-                document_id, user_id
+                str(document_id), str(user_id)
             )
-            
+
             if not row:
                 return None
             
@@ -46,7 +47,7 @@ class PostgresPermissionRepository:
                 DO UPDATE SET role = EXCLUDED.role
                 RETURNING *
                 """,
-                uuid4(), document_id, user_id, role.value, granted_by
+                str(uuid4()), str(document_id), str(user_id), role.value, str(granted_by)
             )
             
             return self._to_model(row)
@@ -60,7 +61,7 @@ class PostgresPermissionRepository:
                 DELETE FROM document_permissions
                 WHERE document_id = $1 AND user_id = $2
                 """,
-                document_id, user_id
+                str(document_id), str(user_id)
             )
             await self.redis.delete(cache_key)
             
@@ -72,18 +73,17 @@ class PostgresPermissionRepository:
                 SELECT * FROM document_permissions
                 WHERE document_id = $1
                 """,
-                document_id
+                str(document_id)
             )
-            
             return [self._to_model(row) for row in rows]
         
     
     def _to_model(self, row) -> Permission:
         return Permission(
-            id=row["id"],
-            document_id=row["document_id"],
-            user_id=row["user_id"],
+            id=PyUUID(str(row["id"])),
+            document_id=PyUUID(str(row["document_id"])),
+            user_id=PyUUID(str(row["user_id"])),
             role=Role(row["role"]),
-            granted_by=row["granted_by"],
+            granted_by=PyUUID(str(row["granted_by"])),
             granted_at=row["granted_at"]
         )

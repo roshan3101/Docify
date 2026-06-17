@@ -2,8 +2,8 @@ from uuid import UUID
 
 from app.domain.models import Document, Permission, Role
 from app.domain.errors import DocumentNotFound, PermissionDenied
-from backend.app.repositories.permission_repo import PostgresPermissionRepository
-from backend.app.repositories.document_repo import PostgresDocumentRepository
+from app.repositories.permission_repo import PostgresPermissionRepository
+from app.repositories.document_repo import PostgresDocumentRepository
 
 
 class DocumentService:
@@ -18,7 +18,7 @@ class DocumentService:
         self.permission_repo = permission_repo
         
     
-    async def create(self, owner_id: UUID, title: str) -> Document:
+    async def create(self, title: str, owner_id: UUID) -> Document:
         document = await self.document_repo.create(title, owner_id)
         await self.permission_repo.grant(
             document_id=document.id,

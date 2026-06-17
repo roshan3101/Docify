@@ -1,4 +1,5 @@
 from uuid import UUID
+from uuid import UUID as PyUUID
 import asyncpg
 from app.domain.models import Document
 
@@ -15,7 +16,7 @@ class PostgresDocumentRepository:
                 VALUES ($1, $2)
                 RETURNING *
                 """,
-                title, owner_id
+                title, str(owner_id)
             )
             
             return self._to_model(row)
@@ -26,7 +27,7 @@ class PostgresDocumentRepository:
                 """
                 SELECT * FROM documents WHERE id = $1 AND deleted_at IS NULL
                 """,
-                document_id
+                str(document_id)
             )
             
             return self._to_model(row) if row else None
@@ -40,7 +41,7 @@ class PostgresDocumentRepository:
                 WHERE dp.user_id = $1 AND d.deleted_at IS NULL
                 ORDER BY d.updated_at DESC
                 """,
-                user_id
+                str(user_id)
             )
             
             return [self._to_model(row) for row in rows]
@@ -53,7 +54,7 @@ class PostgresDocumentRepository:
                 WHERE id = $2 AND deleted_at IS NULL
                 RETURNING *
                 """,
-                title, document_id
+                title, str(document_id)
             )
             
             return self._to_model(row)
@@ -62,17 +63,17 @@ class PostgresDocumentRepository:
         async with self.pool.acquire() as conn:
             await conn.execute(
                 "UPDATE documents SET deleted_at = now() WHERE id = $1",
-                document_id
+                str(document_id)
             )
             
     
     def _to_model(self, row) -> Document:
         return Document(
-            id=row['id'],
+            id=PyUUID(str(row['id'])),
             title=row['title'],
-            owner_id=row['owner_id'],
+            owner_id=PyUUID(str(row['owner_id'])),
             created_at=row['created_at'],
             updated_at=row['updated_at'],
             deleted_at=row['deleted_at'],
-            current_snapshot_id=row['current_snapshot_id']
+            current_snapshot_id=PyUUID(str(row['current_snapshot_id'])) if row['current_snapshot_id'] else None
         )

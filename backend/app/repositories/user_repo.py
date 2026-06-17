@@ -1,4 +1,5 @@
 from uuid import UUID
+from uuid import UUID as PyUUID
 import asyncpg
 from app.domain.models import User
 from app.repositories.base import UserRepositoryBase
@@ -43,14 +44,14 @@ class PostgresUserRepository(UserRepositoryBase):
         async with self.pool.acquire() as conn:
             
             row = await conn.fetchrow(
-                "SELECT * FROM users WHERE id = $1", user_id
+                "SELECT * FROM users WHERE id = $1", str(user_id)
             )
             
             return self._to_model(row) if row else None
         
     def _to_model(self, row) -> User:
         return User(
-            id=row["id"],
+            id=PyUUID(str(row["id"])),
             email=row["email"],
             name=row["name"],
             password_hash=row["password_hash"],

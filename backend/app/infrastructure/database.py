@@ -1,6 +1,17 @@
 import os
+import uuid
 import asyncpg
 from app.config import settings
+
+
+async def _init_connection(conn):
+    await conn.set_type_codec(
+        "uuid",
+        encoder=lambda x: str(x),
+        decoder=lambda x: uuid.UUID(x),
+        schema="pg_catalog",
+        format="text",
+    )
 
 async def run_migrations(pool: asyncpg.Pool):
     migrations_dir = os.path.join(os.path.dirname(__file__), "..", "..", "migrations")
@@ -37,5 +48,6 @@ async def run_migrations(pool: asyncpg.Pool):
 
 async def create_pool() -> asyncpg.Pool:
     return await asyncpg.create_pool(
-        settings.DATABASE_URL
+        settings.DATABASE_URL,
+        init=_init_connection,
     )
