@@ -2,6 +2,7 @@ import asyncio
 from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 
+from app.services.undo_service import UndoService, UndoError
 from app.websocket.connection_manager import ConnectionManager
 from app.websocket.redis_subscriber import RedisSubscriber
 from app.websocket.presence import PresenceService
@@ -69,6 +70,7 @@ async def websocket_endpoint(
     presence = PresenceService(redis)
     event_repo = EventRepository(db)
     snapshot_service = SnapshotService(db, event_repo)
+    undo_service = UndoService(event_repo)
     
     try:
         content, latest_seq = await snapshot_service.rebuild_content(document_id)
@@ -106,32 +108,31 @@ async def websocket_endpoint(
     try:
         while True:
             raw = await websocket.receive_json()
-            
             msg_type = raw.get("type", "").upper()
+
+            # --- Ephemeral messages: no persist, no broadcast via event log ---
             if msg_type == "PONG":
                 await presence.refresh(document_id, user.id)
                 continue
-            
+
             if msg_type == "HEARTBEAT":
                 await presence.refresh(document_id, user.id)
                 continue
-            
+
             if msg_type == "CURSOR_UPDATE":
                 position = raw.get("payload", {}).get("position")
                 if position is not None:
                     await presence.update_cursor(document_id, user.id, position)
                     await subscriber.publish(document_id, {
                         "type": "CURSOR_UPDATE",
-                        "payload": {
-                            "user_id": str(user.id),
-                            "position": position
-                        }
+                        "payload": {"user_id": str(user.id), "position": position},
                     })
-                    continue
-                
+                continue
+
             if msg_type == "LEAVE":
                 break
 
+            # --- All remaining messages mutate document state ---
             if role == Role.VIEWER:
                 await websocket.send_json({
                     "type": "ERROR",
@@ -139,18 +140,52 @@ async def websocket_endpoint(
                 })
                 continue
 
-            try:
-                command = OperationFactory.create(raw)
-            except (UnknownOperationError, ValueError) as e:
-                await websocket.send_json({
-                    "type": "ERROR",
-                    "payload": {"message": str(e)},
-                })
-                continue
-
+            # Resolve command from message type
+            command = None
             client_seq = raw.get("client_seq", 0)
 
-            # Rebuild content and transform against missed ops
+            if msg_type == "UNDO":
+                target_seq = raw.get("payload", {}).get("target_seq")
+                if target_seq is None:
+                    await websocket.send_json({
+                        "type": "ERROR",
+                        "payload": {"message": "UNDO requires payload.target_seq"},
+                    })
+                    continue
+                try:
+                    command = await undo_service.compute_undo(document_id, target_seq)
+                except UndoError as e:
+                    await websocket.send_json({
+                        "type": "ERROR", "payload": {"message": str(e)},
+                    })
+                    continue
+
+            elif msg_type == "REDO":
+                target_seq = raw.get("payload", {}).get("target_seq")
+                if target_seq is None:
+                    await websocket.send_json({
+                        "type": "ERROR",
+                        "payload": {"message": "REDO requires payload.target_seq"},
+                    })
+                    continue
+                try:
+                    command = await undo_service.compute_redo(document_id, target_seq)
+                except UndoError as e:
+                    await websocket.send_json({
+                        "type": "ERROR", "payload": {"message": str(e)},
+                    })
+                    continue
+
+            else:
+                try:
+                    command = OperationFactory.create(raw)
+                except (UnknownOperationError, ValueError) as e:
+                    await websocket.send_json({
+                        "type": "ERROR", "payload": {"message": str(e)},
+                    })
+                    continue
+
+            # --- Shared persist + broadcast pipeline for OP / UNDO / REDO ---
             current_content, server_seq = await snapshot_service.rebuild_content(document_id)
             ops_since = await event_repo.get_since(document_id, after_sequence=client_seq)
             for missed_event in ops_since:
@@ -173,37 +208,28 @@ async def websocket_endpoint(
                 })
                 continue
 
-            # Get atomic sequence number from Redis
             sequence_number = await _get_next_sequence(redis, document_id)
+            await event_repo.append(document_id, user.id, command, client_seq, sequence_number)
 
-            # Persist event
-            event = await event_repo.append(document_id, user.id, command, client_seq, sequence_number)
-
-            # Apply to content and maybe snapshot
             new_content = command.execute(current_content)
             await snapshot_service.maybe_snapshot(
                 document_id, sequence_number, new_content, user.id
             )
 
-            # ACK to sender
             await websocket.send_json({
                 "type": "ACK",
                 "payload": {"sequence_number": sequence_number},
             })
 
-            # Publish to Redis — all instances fan out to their local clients
-            await subscriber.publish(
-                document_id,
-                {
-                    "type": "OP",
-                    "payload": {
-                        "operation_type": command.operation_type,
-                        "operation_payload": command.to_payload(),
-                        "sequence_number": sequence_number,
-                        "user_id": str(user.id),
-                    },
+            await subscriber.publish(document_id, {
+                "type": "OP",
+                "payload": {
+                    "operation_type": command.operation_type,
+                    "operation_payload": command.to_payload(),
+                    "sequence_number": sequence_number,
+                    "user_id": str(user.id),
                 },
-            )
+            })
 
     except WebSocketDisconnect:
         pass
