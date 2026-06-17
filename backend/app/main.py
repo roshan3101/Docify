@@ -5,15 +5,20 @@ from app.infrastructure.redis import create_redis
 
 from app.api.auth import router as auth_router
 from app.api.documents import router as document_router
-from app.api.ws import router as ws_router
+from app.api.ws import router as ws_router, manager
+from app.websocket.redis_subscriber import RedisSubscriber
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.db = await create_pool()
     await run_migrations(app.state.db)
     app.state.redis = await create_redis()
-    print("DB and Redis initialized...")
+    subscriber = RedisSubscriber(app.state.redis, manager)
+    await subscriber.start()
+    app.state.subscriber = subscriber
+    print("DB, Redis and RedisSubscriber initialized...")
     yield
+    await subscriber.stop()
     await app.state.db.close()
     await app.state.redis.aclose()
     print("Shutting down...")

@@ -45,7 +45,7 @@ class ConnectionManager:
         key = str(document_id)
         dead = []
         for ws in self._rooms.get(key, []):
-            if ws == exclude:
+            if ws is exclude:
                 continue
             try:
                 await ws.send_json(message)
@@ -59,3 +59,9 @@ class ConnectionManager:
     def connection_count(self, document_id: UUID) -> int:
         key = str(document_id)
         return len(self._rooms.get(key, []))
+    
+    def is_first_connection(self, document_id: UUID) -> bool:
+        return self.connection_count(document_id) == 1
+    
+    def is_last_connection(self, document_id: UUID) -> bool:
+        return self.connection_count(document_id) == 0
