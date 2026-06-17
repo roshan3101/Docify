@@ -12,3 +12,9 @@ class UserNotFound(DocifyError):
 
 class PermissionDenied(DocifyError):
     pass
+
+class DocumentNotFound(DocifyError):
+    pass
+
+class DocumentDeleted(DocifyError):
+    pass
