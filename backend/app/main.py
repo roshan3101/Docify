@@ -6,6 +6,7 @@ from app.infrastructure.redis import create_redis
 from app.api.auth import router as auth_router
 from app.api.documents import router as document_router
 from app.api.ws import router as ws_router, manager
+from app.api.history import router as history_router
 from app.websocket.redis_subscriber import RedisSubscriber
 
 @asynccontextmanager
@@ -31,6 +32,7 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(document_router)
 app.include_router(ws_router)
+app.include_router(history_router)
 
 @app.get("/")
 async def health():

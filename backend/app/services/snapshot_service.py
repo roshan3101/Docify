@@ -31,9 +31,13 @@ class SnapshotService:
             return self._to_model(row) if row else None
         
     
-    async def rebuild_content(self, document_id: UUID) -> tuple[list, int]:
+    async def rebuild_content(self, document_id: UUID, up_to_sequence: int | None = None) -> tuple[list, int]:
         
         snapshot = await self.get_latest(document_id)
+        
+        if snapshot:
+            if up_to_sequence is not None and snapshot.sequence_number > up_to_sequence:
+                snapshot = None
         
         if snapshot:
             content = snapshot.content
@@ -46,11 +50,19 @@ class SnapshotService:
         events = await self.event_repo.get_since(document_id, after_sequence=after_seq)
         
         for event in events:
+            if up_to_sequence is not None and event.sequence_number > up_to_sequence:
+                break
             raw = {"type": event.operation_type, "payload": event.operation_payload}
             command = OperationFactory.create(raw)
             content = command.execute(content)
             
-        latest_seq = events[-1].sequence_number if events else after_seq
+        latest_seq = after_seq
+        for event in reversed(events):
+            if up_to_sequence is None or event.sequence_number <= up_to_sequence:
+                latest_seq = event.sequence_number
+                break
+            
+            
         return content, latest_seq
     
     
