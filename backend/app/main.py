@@ -23,6 +23,15 @@ app = FastAPI(
 
 app.include_router(auth_router)
 
+from app.dependencies import get_current_user
+from app.domain.models import User
+from fastapi import Depends
+
+@app.get("/api/me")
+async def me(current_user: User = Depends(get_current_user)):
+    return {"id": str(current_user.id), "email": current_user.email}
+
+
 @app.get("/")
 async def health():
     async with app.state.db.acquire() as conn:
