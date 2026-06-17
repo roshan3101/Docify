@@ -18,18 +18,20 @@ class EventRepository:
         user_id: UUID,
         command: Command,
         client_seq: int,
+        sequence_number: int | None = None
     ) -> DocumentEvent:
         
         async with self.pool.acquire() as conn:
-            sequence_number = await conn.fetchval(
-                """
-                SELECT COALESCE(MAX(sequence_number), 0) + 1
-                FROM document_events
-                WHERE document_id = $1
-                """,
-                str(document_id)
-            )
-            
+            if sequence_number is None:
+                sequence_number = await conn.fetchval(
+                    """
+                    SELECT COALESCE(MAX(sequence_number), 0) + 1
+                    FROM document_events
+                    WHERE document_id = $1
+                    """,
+                    str(document_id)
+                )
+                
             row = await conn.fetchrow(
                 """
                 INSERT INTO document_events (

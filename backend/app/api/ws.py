@@ -113,7 +113,7 @@ async def websocket_endpoint(
             sequence_number = await _get_next_sequence(redis, document_id)
 
             # Persist event
-            event = await event_repo.append(document_id, user.id, command, client_seq)
+            event = await event_repo.append(document_id, user.id, command, client_seq, sequence_number)
 
             # Apply to content and maybe snapshot
             new_content = command.execute(current_content)
