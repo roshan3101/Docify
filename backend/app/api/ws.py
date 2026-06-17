@@ -1,6 +1,5 @@
 from uuid import UUID
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
-from fastapi.websockets import WebSocketState
 
 from app.websocket.connection_manager import ConnectionManager
 from app.services.auth_service import AuthService
